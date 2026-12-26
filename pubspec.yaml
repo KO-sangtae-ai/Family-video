@@ -1,0 +1,27 @@
+name: family_greeting_app
+description: 어머니를 위한 가족 사진·음성 연속 반복 안부 앱 (가족영상)
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  record: ^6.2.1
+  just_audio: ^0.9.40
+  path_provider: ^2.1.4
+  permission_handler: ^11.3.1
+  wakelock_plus: ^1.2.8
+  file_picker: ^10.3.3
+  share_plus: ^10.1.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
