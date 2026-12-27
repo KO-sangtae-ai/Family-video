@@ -6,6 +6,7 @@ class GreetingCard {
   final String imagePath;
   final List<String> imagePaths;
   final String audioPath;
+  final bool hidden;
 
   const GreetingCard({
     required this.id,
@@ -15,6 +16,7 @@ class GreetingCard {
     required this.imagePath,
     this.imagePaths = const [],
     required this.audioPath,
+    this.hidden = false,
   });
 
   List<String> get allImagePaths {
@@ -33,6 +35,28 @@ class GreetingCard {
     return '$r · $n';
   }
 
+  GreetingCard copyWith({
+    String? id,
+    String? relation,
+    String? senderName,
+    String? message,
+    String? imagePath,
+    List<String>? imagePaths,
+    String? audioPath,
+    bool? hidden,
+  }) {
+    return GreetingCard(
+      id: id ?? this.id,
+      relation: relation ?? this.relation,
+      senderName: senderName ?? this.senderName,
+      message: message ?? this.message,
+      imagePath: imagePath ?? this.imagePath,
+      imagePaths: imagePaths ?? this.imagePaths,
+      audioPath: audioPath ?? this.audioPath,
+      hidden: hidden ?? this.hidden,
+    );
+  }
+
   Map<String, dynamic> toJson() {
     final paths = allImagePaths;
     return {
@@ -43,6 +67,7 @@ class GreetingCard {
       'imagePath': paths.isNotEmpty ? paths.first : imagePath,
       'imagePaths': paths,
       'audioPath': audioPath,
+      'hidden': hidden,
     };
   }
 
@@ -67,6 +92,7 @@ class GreetingCard {
       imagePath: parsed.isNotEmpty ? parsed.first : single,
       imagePaths: parsed,
       audioPath: (json['audioPath'] as String?) ?? '',
+      hidden: (json['hidden'] as bool?) ?? false,
     );
   }
 }
