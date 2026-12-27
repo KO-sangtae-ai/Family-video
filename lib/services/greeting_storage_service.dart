@@ -53,6 +53,13 @@ class GreetingStorageService {
     return dir;
   }
 
+  Future<Directory> getVideoDir() async {
+    final base = await _baseDir();
+    final dir = Directory('${base.path}/greetings/videos');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
   Future<String> saveCompressedPhoto(
     String sourcePath,
     String dstBasePath,
@@ -125,6 +132,10 @@ class GreetingStorageService {
       final af = File(old.audioPath);
       if (await af.exists()) await af.delete();
     }
+    if (old.videoPath != updated.videoPath && old.videoPath.trim().isNotEmpty) {
+      final vf = File(old.videoPath);
+      if (await vf.exists()) await vf.delete();
+    }
 
     cards[idx] = updated;
     await saveAll(cards);
@@ -151,6 +162,10 @@ class GreetingStorageService {
       if (c.audioPath.trim().isNotEmpty) {
         final a = File(c.audioPath);
         if (await a.exists()) await a.delete();
+      }
+      if (c.videoPath.trim().isNotEmpty) {
+        final v = File(c.videoPath);
+        if (await v.exists()) await v.delete();
       }
     }
     cards.removeWhere((c) => c.id == id);
@@ -180,6 +195,11 @@ class GreetingStorageService {
           ? c.audioPath.split('.').last.toLowerCase()
           : 'm4a';
 
+      final vidFile = c.hasVideo ? File(c.videoPath) : null;
+      final vidExt = c.hasVideo && c.videoPath.contains('.')
+          ? c.videoPath.split('.').last.toLowerCase()
+          : 'mp4';
+
       final images = [];
       for (final path in c.allImagePaths) {
         final imgFile = File(path);
@@ -208,15 +228,19 @@ class GreetingStorageService {
         'imageB64': firstB64,
         'images': images,
         'audioExt': audExt,
-        'audioB64': await audFile.exists()
+        'audioB64': c.audioPath.trim().isNotEmpty && await audFile.exists()
             ? base64Encode(await audFile.readAsBytes())
+            : '',
+        'videoExt': vidExt,
+        'videoB64': vidFile != null && await vidFile.exists()
+            ? base64Encode(await vidFile.readAsBytes())
             : '',
       });
     }
 
     final bundle = {
       'app': 'family_greeting_app',
-      'version': 2,
+      'version': 3,
       'cards': packed,
     };
 
@@ -239,6 +263,7 @@ class GreetingStorageService {
     final existingIds = existing.map((c) => c.id).toSet();
     final photoDir = await getPhotoDir();
     final audioDir = await getAudioDir();
+    final videoDir = await getVideoDir();
     var added = 0;
 
     for (final item in decoded['cards'] as List<dynamic>) {
@@ -274,9 +299,18 @@ class GreetingStorageService {
 
       final audExt = (item['audioExt'] as String?) ?? 'm4a';
       final audB64 = (item['audioB64'] as String?) ?? '';
-      final audPath = '${audioDir.path}/$id.$audExt';
+      var audPath = '';
       if (audB64.isNotEmpty) {
+        audPath = '${audioDir.path}/$id.$audExt';
         await File(audPath).writeAsBytes(base64Decode(audB64), flush: true);
+      }
+
+      final vidExt = (item['videoExt'] as String?) ?? 'mp4';
+      final vidB64 = (item['videoB64'] as String?) ?? '';
+      var vidPath = '';
+      if (vidB64.isNotEmpty) {
+        vidPath = '${videoDir.path}/$id.$vidExt';
+        await File(vidPath).writeAsBytes(base64Decode(vidB64), flush: true);
       }
 
       existing.add(
@@ -288,6 +322,7 @@ class GreetingStorageService {
           imagePath: savedPhotoPaths.isNotEmpty ? savedPhotoPaths.first : '',
           imagePaths: savedPhotoPaths,
           audioPath: audPath,
+          videoPath: vidPath,
           hidden: (item['hidden'] as bool?) ?? false,
         ),
       );
