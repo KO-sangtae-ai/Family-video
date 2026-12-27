@@ -457,17 +457,18 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
     VoidCallback? onTap, {
     Color? color,
   }) {
-    return SizedBox(
-      width: 34,
-      height: 32,
-      child: IconButton(
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(minWidth: 34, minHeight: 32),
-        iconSize: 19,
-        color: color,
-        tooltip: tooltip,
-        onPressed: onTap,
-        icon: Icon(icon),
+    return Expanded(
+      child: SizedBox(
+        height: 44,
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 40, minHeight: 42),
+          iconSize: 25,
+          color: color,
+          tooltip: tooltip,
+          onPressed: onTap,
+          icon: Icon(icon),
+        ),
       ),
     );
   }
@@ -570,7 +571,7 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
                       return Opacity(
                         opacity: card.hidden ? 0.55 : 1.0,
                         child: SizedBox(
-                          height: 98,
+                          height: 104,
                           child: Card(
                             margin: EdgeInsets.zero,
                             elevation: 0,
@@ -591,8 +592,8 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
                                             borderRadius:
                                                 BorderRadius.circular(10),
                                             child: SizedBox(
-                                              width: 48,
-                                              height: 48,
+                                              width: 44,
+                                              height: 44,
                                               child: firstImg != null &&
                                                       firstImg.existsSync()
                                                   ? Image.file(
@@ -604,7 +605,7 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
                                                           .orange.shade100,
                                                       child: const Icon(
                                                         Icons.person_rounded,
-                                                        size: 24,
+                                                        size: 22,
                                                       ),
                                                     ),
                                             ),
@@ -638,64 +639,56 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
                                       ),
                                       const SizedBox(width: 10),
                                       Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          mainAxisSize: MainAxisSize.min,
+                                        child: Row(
                                           children: [
-                                            Row(
-                                              children: [
-                                                Flexible(
-                                                  child: Text(
-                                                    card.displayLabel,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: const TextStyle(
-                                                      fontWeight:
-                                                          FontWeight.bold,
-                                                      fontSize: 14,
-                                                    ),
+                                            ConstrainedBox(
+                                              constraints: const BoxConstraints(
+                                                maxWidth: 118,
+                                              ),
+                                              child: Text(
+                                                card.displayLabel,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 15,
+                                                ),
+                                              ),
+                                            ),
+                                            if (card.hidden) ...[
+                                              const SizedBox(width: 4),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 4,
+                                                  vertical: 1,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.grey.shade300,
+                                                  borderRadius:
+                                                      BorderRadius.circular(5),
+                                                ),
+                                                child: const Text(
+                                                  '숨김',
+                                                  style: TextStyle(
+                                                    fontSize: 9,
+                                                    fontWeight: FontWeight.bold,
                                                   ),
                                                 ),
-                                                if (card.hidden) ...[
-                                                  const SizedBox(width: 6),
-                                                  Container(
-                                                    padding: const EdgeInsets
-                                                        .symmetric(
-                                                      horizontal: 5,
-                                                      vertical: 1,
-                                                    ),
-                                                    decoration: BoxDecoration(
-                                                      color:
-                                                          Colors.grey.shade300,
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                        5,
-                                                      ),
-                                                    ),
-                                                    child: const Text(
-                                                      '숨김',
-                                                      style: TextStyle(
-                                                        fontSize: 9,
-                                                        fontWeight:
-                                                            FontWeight.bold,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ],
-                                            ),
-                                            const SizedBox(height: 2),
-                                            Text(
-                                              card.message.isEmpty
-                                                  ? '(자막 없음)'
-                                                  : card.message,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                color: Colors.black87,
+                                              ),
+                                            ],
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                card.message.isEmpty
+                                                    ? '(자막 없음)'
+                                                    : card.message,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 13,
+                                                  color: Colors.black87,
+                                                ),
                                               ),
                                             ),
                                           ],
@@ -704,7 +697,8 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
                                     ],
                                   ),
                                   Row(
-                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
                                     children: [
                                       _miniAction(
                                         isPlaying
