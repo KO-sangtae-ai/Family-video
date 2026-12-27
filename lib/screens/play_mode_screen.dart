@@ -6,15 +6,18 @@ import 'package:just_audio/just_audio.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../models/greeting_card.dart';
+import '../models/play_settings.dart';
 
 class PlayModeScreen extends StatefulWidget {
   final List<GreetingCard> cards;
   final int? timerMinutes;
+  final PlaySettings settings;
 
   const PlayModeScreen({
     super.key,
     required this.cards,
     this.timerMinutes,
+    this.settings = const PlaySettings(),
   });
 
   @override
@@ -110,13 +113,11 @@ class _PlayModeScreenState extends State<PlayModeScreen>
     }
   }
 
-  void _startPhotoSlideshow(List<String> photos, Duration totalDuration) {
+  void _startPhotoSlideshow(List<String> photos) {
     _photoTimer?.cancel();
     if (photos.length <= 1) return;
 
-    final rawMs = totalDuration.inMilliseconds ~/ photos.length;
-    final perPhotoMs = rawMs.clamp(2800, 9000);
-
+    final perPhotoMs = widget.settings.slideMillis;
     _photoTimer = Timer.periodic(Duration(milliseconds: perPhotoMs), (_) {
       if (!mounted || _stoppedByLifecycle || _finishedByTimer) return;
       setState(() {
@@ -147,19 +148,20 @@ class _PlayModeScreenState extends State<PlayModeScreen>
 
     final audioFile = File(card.audioPath);
     if (!audioFile.existsSync() || audioFile.lengthSync() == 0) {
+      final perPhotoSec = widget.settings.slideMillis / 1000.0;
       final fallbackDuration = Duration(
-        seconds: photos.length > 1 ? photos.length * 4 : 8,
+        milliseconds: photos.length > 1
+            ? (photos.length * perPhotoSec * 1000).round()
+            : 8000,
       );
-      _startPhotoSlideshow(photos, fallbackDuration);
+      _startPhotoSlideshow(photos);
       _scheduleNext(fallbackDuration);
       return;
     }
 
     try {
-      final loadedDuration = await _player.setFilePath(card.audioPath);
-      final slideDuration = loadedDuration ??
-          Duration(seconds: photos.length > 1 ? photos.length * 4 : 8);
-      _startPhotoSlideshow(photos, slideDuration);
+      await _player.setFilePath(card.audioPath);
+      _startPhotoSlideshow(photos);
 
       _stateSub = _player.playerStateStream.listen((state) {
         if (state.processingState == ProcessingState.completed) {
@@ -169,11 +171,8 @@ class _PlayModeScreenState extends State<PlayModeScreen>
       });
       await _player.play();
     } catch (_) {
-      final fallbackDuration = Duration(
-        seconds: photos.length > 1 ? photos.length * 4 : 8,
-      );
-      _startPhotoSlideshow(photos, fallbackDuration);
-      _scheduleNext(fallbackDuration);
+      _startPhotoSlideshow(photos);
+      _scheduleNext(const Duration(seconds: 8));
     }
   }
 
@@ -240,8 +239,7 @@ class _PlayModeScreenState extends State<PlayModeScreen>
   Widget build(BuildContext context) {
     final card = widget.cards[_currentIndex];
     final photos = card.allImagePaths;
-    final safePhotoIdx =
-        photos.isEmpty ? 0 : (_photoIndex % photos.length);
+    final safePhotoIdx = photos.isEmpty ? 0 : (_photoIndex % photos.length);
     final currentPhotoPath = photos.isNotEmpty ? photos[safePhotoIdx] : '';
     final imageFile = File(currentPhotoPath);
 
@@ -291,20 +289,22 @@ class _PlayModeScreenState extends State<PlayModeScreen>
                   : LayoutBuilder(
                       builder: (context, constraints) {
                         final isCompact = constraints.maxHeight < 560;
-                        final hPad = isCompact ? 14.0 : 24.0;
-                        final badgeFont = isCompact ? 15.0 : 19.0;
-                        final msgFont = isCompact ? 18.0 : 25.0;
-                        final maxPhotoH =
-                            constraints.maxHeight * (isCompact ? 0.50 : 0.54);
-                        final maxPhotoW =
-                            constraints.maxWidth * (isCompact ? 0.80 : 0.84);
+                        final hPad = isCompact ? 14.0 : 22.0;
+                        final badgeFont =
+                            widget.settings.badgeFont(isCompact);
+                        final msgFont =
+                            widget.settings.messageFont(isCompact);
+                        final maxPhotoH = constraints.maxHeight *
+                            widget.settings.photoHeightFactor;
+                        final maxPhotoW = constraints.maxWidth *
+                            widget.settings.photoWidthFactor;
 
                         return Padding(
                           padding: EdgeInsets.fromLTRB(
                             hPad,
-                            isCompact ? 42 : 56,
+                            isCompact ? 42 : 54,
                             hPad,
-                            isCompact ? 10 : 20,
+                            isCompact ? 10 : 18,
                           ),
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
@@ -329,7 +329,7 @@ class _PlayModeScreenState extends State<PlayModeScreen>
                                   ),
                                 ),
                               ),
-                              SizedBox(height: isCompact ? 10 : 18),
+                              SizedBox(height: isCompact ? 8 : 14),
                               Container(
                                 constraints: BoxConstraints(
                                   maxWidth: maxPhotoW,
@@ -416,7 +416,7 @@ class _PlayModeScreenState extends State<PlayModeScreen>
                                   }),
                                 ),
                               ],
-                              SizedBox(height: isCompact ? 10 : 18),
+                              SizedBox(height: isCompact ? 8 : 14),
                               if (card.message.trim().isNotEmpty)
                                 Flexible(
                                   child: Text(
@@ -426,13 +426,13 @@ class _PlayModeScreenState extends State<PlayModeScreen>
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontSize: msgFont,
-                                      height: 1.38,
+                                      height: 1.35,
                                       fontWeight: FontWeight.bold,
                                       color: _inkDark,
                                     ),
                                   ),
                                 ),
-                              SizedBox(height: isCompact ? 6 : 12),
+                              SizedBox(height: isCompact ? 6 : 10),
                               Text(
                                 '${_currentIndex + 1} / ${widget.cards.length}',
                                 style: TextStyle(
