@@ -39,13 +39,20 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
     setState(() => _cards = loaded);
   }
 
-  Future<void> _openAddDialog() async {
-    final added = await Navigator.of(context).push<bool>(
+  Future<void> _openEditor([GreetingCard? existing]) async {
+    await _previewPlayer.stop();
+    if (mounted) setState(() => _playingId = null);
+
+    if (!mounted) return;
+    final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => _AddGreetingScreen(storage: widget.storage),
+        builder: (_) => _AddGreetingScreen(
+          storage: widget.storage,
+          existingCard: existing,
+        ),
       ),
     );
-    if (added == true) {
+    if (saved == true) {
       await _reload();
     }
   }
@@ -161,7 +168,7 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: _openAddDialog,
+        onPressed: () => _openEditor(),
         icon: const Icon(Icons.add_a_photo_rounded),
         label: const Text('가족 안부 추가'),
       ),
@@ -218,6 +225,7 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
                           borderRadius: BorderRadius.circular(18),
                         ),
                         child: ListTile(
+                          onTap: () => _openEditor(card),
                           contentPadding: const EdgeInsets.all(10),
                           leading: ClipRRect(
                             borderRadius: BorderRadius.circular(12),
@@ -252,6 +260,11 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
                                       : Icons.play_arrow_rounded,
                                 ),
                                 tooltip: '미리 듣기',
+                              ),
+                              IconButton(
+                                onPressed: () => _openEditor(card),
+                                icon: const Icon(Icons.edit_rounded, size: 20),
+                                tooltip: '수정',
                               ),
                               IconButton(
                                 onPressed:
@@ -299,8 +312,12 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
 
 class _AddGreetingScreen extends StatefulWidget {
   final GreetingStorageService storage;
+  final GreetingCard? existingCard;
 
-  const _AddGreetingScreen({required this.storage});
+  const _AddGreetingScreen({
+    required this.storage,
+    this.existingCard,
+  });
 
   @override
   State<_AddGreetingScreen> createState() => _AddGreetingScreenState();
@@ -311,18 +328,39 @@ class _AddGreetingScreenState extends State<_AddGreetingScreen> {
   final _nameController = TextEditingController();
   final _messageController = TextEditingController();
   final AudioRecorder _recorder = AudioRecorder();
+  final AudioPlayer _previewPlayer = AudioPlayer();
 
   String? _selectedPhotoPath;
+  bool _photoChanged = false;
   String? _recordedAudioPath;
+  bool _audioChanged = false;
+
   bool _isRecording = false;
+  bool _isPlayingPreview = false;
   int _recordSec = 0;
   Timer? _timer;
   bool _saving = false;
+
+  bool get _isEdit => widget.existingCard != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final card = widget.existingCard;
+    if (card != null) {
+      _relationController.text = card.relation;
+      _nameController.text = card.senderName;
+      _messageController.text = card.message;
+      _selectedPhotoPath = card.imagePath;
+      _recordedAudioPath = card.audioPath;
+    }
+  }
 
   @override
   void dispose() {
     _timer?.cancel();
     _recorder.dispose();
+    _previewPlayer.dispose();
     _relationController.dispose();
     _nameController.dispose();
     _messageController.dispose();
@@ -334,17 +372,26 @@ class _AddGreetingScreenState extends State<_AddGreetingScreen> {
     if (res == null || res.files.isEmpty) return;
     final path = res.files.first.path;
     if (path != null) {
-      setState(() => _selectedPhotoPath = path);
+      setState(() {
+        _selectedPhotoPath = path;
+        _photoChanged = true;
+      });
     }
   }
 
   Future<void> _toggleRecord() async {
+    if (_isPlayingPreview) {
+      await _previewPlayer.stop();
+      setState(() => _isPlayingPreview = false);
+    }
+
     if (_isRecording) {
       final path = await _recorder.stop();
       _timer?.cancel();
       setState(() {
         _isRecording = false;
         _recordedAudioPath = path;
+        _audioChanged = true;
       });
       return;
     }
@@ -380,6 +427,28 @@ class _AddGreetingScreenState extends State<_AddGreetingScreen> {
     });
   }
 
+  Future<void> _toggleAudioPreview() async {
+    final path = _recordedAudioPath;
+    if (path == null) return;
+    if (_isPlayingPreview) {
+      await _previewPlayer.stop();
+      setState(() => _isPlayingPreview = false);
+      return;
+    }
+    try {
+      await _previewPlayer.setFilePath(path);
+      setState(() => _isPlayingPreview = true);
+      _previewPlayer.playerStateStream.listen((state) {
+        if (state.processingState == ProcessingState.completed && mounted) {
+          setState(() => _isPlayingPreview = false);
+        }
+      });
+      await _previewPlayer.play();
+    } catch (_) {
+      if (mounted) setState(() => _isPlayingPreview = false);
+    }
+  }
+
   Future<void> _save() async {
     if (_selectedPhotoPath == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -396,22 +465,49 @@ class _AddGreetingScreenState extends State<_AddGreetingScreen> {
 
     setState(() => _saving = true);
 
-    final id = 'g_${DateTime.now().millisecondsSinceEpoch}';
-    final photoDir = await widget.storage.getPhotoDir();
-    final ext = _selectedPhotoPath!.split('.').last;
-    final savedPhotoPath = '${photoDir.path}/$id.$ext';
-    await File(_selectedPhotoPath!).copy(savedPhotoPath);
+    final id = widget.existingCard?.id ??
+        'g_${DateTime.now().millisecondsSinceEpoch}';
 
-    final card = GreetingCard(
+    var finalPhotoPath = _selectedPhotoPath!;
+    if (!_isEdit || _photoChanged) {
+      final photoDir = await widget.storage.getPhotoDir();
+      final ext = _selectedPhotoPath!.contains('.')
+          ? _selectedPhotoPath!.split('.').last
+          : 'jpg';
+      finalPhotoPath =
+          '${photoDir.path}/${id}_${DateTime.now().millisecondsSinceEpoch}.$ext';
+      await File(_selectedPhotoPath!).copy(finalPhotoPath);
+    }
+
+    final finalAudioPath = _recordedAudioPath!;
+    final updatedCard = GreetingCard(
       id: id,
       relation: _relationController.text.trim(),
       senderName: _nameController.text.trim(),
       message: _messageController.text.trim(),
-      imagePath: savedPhotoPath,
-      audioPath: _recordedAudioPath!,
+      imagePath: finalPhotoPath,
+      audioPath: finalAudioPath,
     );
 
-    await widget.storage.addCard(card);
+    if (_isEdit) {
+      await widget.storage.updateCard(updatedCard);
+    } else {
+      await widget.storage.addCard(updatedCard);
+    }
+
+    // 수정으로 교체된 기존 파일 정리
+    final old = widget.existingCard;
+    if (old != null) {
+      if (_photoChanged && old.imagePath != finalPhotoPath) {
+        final f = File(old.imagePath);
+        if (await f.exists()) await f.delete();
+      }
+      if (_audioChanged && old.audioPath != finalAudioPath) {
+        final f = File(old.audioPath);
+        if (await f.exists()) await f.delete();
+      }
+    }
+
     if (!mounted) return;
     Navigator.of(context).pop(true);
   }
@@ -419,7 +515,7 @@ class _AddGreetingScreenState extends State<_AddGreetingScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('새 가족 안부 추가')),
+      appBar: AppBar(title: Text(_isEdit ? '가족 안부 수정' : '새 가족 안부 추가')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -433,15 +529,40 @@ class _AddGreetingScreenState extends State<_AddGreetingScreen> {
                 border: Border.all(color: Colors.orange.shade200),
               ),
               alignment: Alignment.center,
-              child: _selectedPhotoPath != null
-                  ? ClipRRect(
-                      borderRadius: BorderRadius.circular(20),
-                      child: Image.file(
-                        File(_selectedPhotoPath!),
-                        fit: BoxFit.cover,
-                        width: double.infinity,
-                        height: double.infinity,
-                      ),
+              child: _selectedPhotoPath != null &&
+                      File(_selectedPhotoPath!).existsSync()
+                  ? Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(20),
+                          child: Image.file(
+                            File(_selectedPhotoPath!),
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                        Positioned(
+                          right: 10,
+                          bottom: 10,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black54,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: const Text(
+                              '눌러서 사진 변경',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     )
                   : const Column(
                       mainAxisSize: MainAxisSize.min,
@@ -484,22 +605,48 @@ class _AddGreetingScreenState extends State<_AddGreetingScreen> {
             ),
           ),
           const SizedBox(height: 18),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor:
-                  _isRecording ? Colors.red : const Color(0xFFD84315),
-              minimumSize: const Size.fromHeight(54),
-            ),
-            onPressed: _toggleRecord,
-            icon: Icon(_isRecording ? Icons.stop_rounded : Icons.mic_rounded),
-            label: Text(
-              _isRecording
-                  ? '녹음 중... (${_recordSec}초) 눌러서 종료'
-                  : (_recordedAudioPath != null
-                      ? '다시 녹음하기 (저장됨)'
-                      : '목소리 녹음 시작'),
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor:
+                        _isRecording ? Colors.red : const Color(0xFFD84315),
+                    minimumSize: const Size.fromHeight(54),
+                  ),
+                  onPressed: _toggleRecord,
+                  icon: Icon(
+                    _isRecording ? Icons.stop_rounded : Icons.mic_rounded,
+                  ),
+                  label: Text(
+                    _isRecording
+                        ? '녹음 중 (${_recordSec}초)'
+                        : (_recordedAudioPath != null
+                            ? '목소리 다시 녹음'
+                            : '목소리 녹음 시작'),
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+              if (_recordedAudioPath != null && !_isRecording) ...[
+                const SizedBox(width: 8),
+                SizedBox(
+                  height: 54,
+                  child: FilledButton.tonalIcon(
+                    onPressed: _toggleAudioPreview,
+                    icon: Icon(
+                      _isPlayingPreview
+                          ? Icons.stop_rounded
+                          : Icons.play_arrow_rounded,
+                    ),
+                    label: const Text('듣기'),
+                  ),
+                ),
+              ],
+            ],
           ),
           const SizedBox(height: 16),
           FilledButton(
@@ -508,7 +655,9 @@ class _AddGreetingScreenState extends State<_AddGreetingScreen> {
             ),
             onPressed: _saving ? null : _save,
             child: Text(
-              _saving ? '저장 중...' : '저장하기',
+              _saving
+                  ? '저장 중...'
+                  : (_isEdit ? '수정 내용 저장하기' : '저장하기'),
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
           ),
