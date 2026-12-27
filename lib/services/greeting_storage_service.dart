@@ -1,9 +1,32 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 
+import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/greeting_card.dart';
+
+Uint8List? _compressPhotoInIsolate(Uint8List rawBytes) {
+  try {
+    final decoded = img.decodeImage(rawBytes);
+    if (decoded == null) return null;
+    final oriented = img.bakeOrientation(decoded);
+    const maxSide = 1280;
+    img.Image resized = oriented;
+    if (oriented.width > maxSide || oriented.height > maxSide) {
+      if (oriented.width >= oriented.height) {
+        resized = img.copyResize(oriented, width: maxSide);
+      } else {
+        resized = img.copyResize(oriented, height: maxSide);
+      }
+    }
+    return Uint8List.fromList(img.encodeJpg(resized, quality: 82));
+  } catch (_) {
+    return null;
+  }
+}
 
 class GreetingStorageService {
   static const _fileName = 'greetings.json';
@@ -27,6 +50,31 @@ class GreetingStorageService {
     final dir = Directory('${base.path}/greetings/audio');
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
+  }
+
+  Future<String> saveCompressedPhoto(
+    String sourcePath,
+    String dstBasePath,
+  ) async {
+    final srcFile = File(sourcePath);
+    try {
+      final rawBytes = await srcFile.readAsBytes();
+      final compressed = await Isolate.run(
+        () => _compressPhotoInIsolate(rawBytes),
+      );
+      if (compressed != null && compressed.isNotEmpty) {
+        final dstPath = '$dstBasePath.jpg';
+        await File(dstPath).writeAsBytes(compressed, flush: true);
+        return dstPath;
+      }
+    } catch (_) {
+      // Fall back to original file copy below.
+    }
+    final ext =
+        sourcePath.contains('.') ? sourcePath.split('.').last.toLowerCase() : 'jpg';
+    final dstPath = '$dstBasePath.$ext';
+    await srcFile.copy(dstPath);
+    return dstPath;
   }
 
   Future<List<GreetingCard>> loadAll() async {
@@ -78,6 +126,14 @@ class GreetingStorageService {
     }
 
     cards[idx] = updated;
+    await saveAll(cards);
+  }
+
+  Future<void> toggleHidden(String id) async {
+    final cards = await loadAll();
+    final idx = cards.indexWhere((c) => c.id == id);
+    if (idx == -1) return;
+    cards[idx] = cards[idx].copyWith(hidden: !cards[idx].hidden);
     await saveAll(cards);
   }
 
@@ -146,6 +202,7 @@ class GreetingStorageService {
         'relation': c.relation,
         'senderName': c.senderName,
         'message': c.message,
+        'hidden': c.hidden,
         'imageExt': firstExt,
         'imageB64': firstB64,
         'images': images,
@@ -230,6 +287,7 @@ class GreetingStorageService {
           imagePath: savedPhotoPaths.isNotEmpty ? savedPhotoPaths.first : '',
           imagePaths: savedPhotoPaths,
           audioPath: audPath,
+          hidden: (item['hidden'] as bool?) ?? false,
         ),
       );
       existingIds.add(id);
