@@ -81,7 +81,7 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-        final result = await FilePicker.platform.pickFiles(
+        final res = await FilePicker.platform.pickFiles(
               type: FileType.any,
               withData: true,        
       );
