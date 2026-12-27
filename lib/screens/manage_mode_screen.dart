@@ -26,6 +26,7 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
   List<GreetingCard> _cards = [];
   String? _playingId;
   bool _busy = false;
+  int? _lastTimerMinutes;
 
   @override
   void initState() {
@@ -42,19 +43,75 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
   Future<void> _openEditor([GreetingCard? existing]) async {
     await _previewPlayer.stop();
     if (mounted) setState(() => _playingId = null);
-
-    if (!mounted) return;
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => _AddGreetingScreen(
+        builder: (_) => _EditGreetingScreen(
           storage: widget.storage,
-          existingCard: existing,
+          existing: existing,
         ),
       ),
     );
     if (saved == true) {
       await _reload();
     }
+  }
+
+  Future<void> _startPlaybackWithTimer() async {
+    if (_cards.isEmpty) return;
+    await _previewPlayer.stop();
+    if (mounted) setState(() => _playingId = null);
+    if (!mounted) return;
+
+    final chosen = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 4, 20, 10),
+              child: Text(
+                '재생 시간 선택',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.all_inclusive_rounded),
+              title: const Text('계속 반복 재생 (무한)'),
+              onTap: () => Navigator.of(ctx).pop(0),
+            ),
+            ListTile(
+              leading: const Icon(Icons.timer_outlined),
+              title: const Text('15분 후 자동 종료'),
+              onTap: () => Navigator.of(ctx).pop(15),
+            ),
+            ListTile(
+              leading: const Icon(Icons.timer_outlined),
+              title: const Text('30분 후 자동 종료'),
+              onTap: () => Navigator.of(ctx).pop(30),
+            ),
+            ListTile(
+              leading: const Icon(Icons.bedtime_outlined),
+              title: const Text('60분 후 자동 종료'),
+              onTap: () => Navigator.of(ctx).pop(60),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+
+    if (chosen == null || !mounted) return;
+    _lastTimerMinutes = chosen == 0 ? null : chosen;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PlayModeScreen(
+          cards: _cards,
+          timerMinutes: _lastTimerMinutes,
+        ),
+      ),
+    );
   }
 
   Future<void> _shareCards([List<GreetingCard>? subset]) async {
@@ -81,9 +138,9 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-        final res = await FilePicker.platform.pickFiles(
-              type: FileType.any,
-              withData: true,        
+      final res = await FilePicker.platform.pickFiles(
+        type: FileType.any,
+        withData: true,
       );
       if (res == null || res.files.isEmpty) return;
 
@@ -152,14 +209,7 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
             Padding(
               padding: const EdgeInsets.only(right: 12),
               child: FilledButton.icon(
-                onPressed: () {
-                  _previewPlayer.stop();
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => PlayModeScreen(cards: _cards),
-                    ),
-                  );
-                },
+                onPressed: _startPlaybackWithTimer,
                 icon: const Icon(Icons.play_arrow_rounded),
                 label: const Text('연속 재생'),
               ),
@@ -215,7 +265,9 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
                     separatorBuilder: (_, __) => const SizedBox(height: 10),
                     itemBuilder: (context, index) {
                       final card = _cards[index];
-                      final imgFile = File(card.imagePath);
+                      final photos = card.allImagePaths;
+                      final firstImg =
+                          photos.isNotEmpty ? File(photos.first) : null;
                       final isPlaying = _playingId == card.id;
 
                       return Card(
@@ -224,20 +276,48 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
                           borderRadius: BorderRadius.circular(18),
                         ),
                         child: ListTile(
-                          onTap: () => _openEditor(card),
                           contentPadding: const EdgeInsets.all(10),
-                          leading: ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: SizedBox(
-                              width: 56,
-                              height: 56,
-                              child: imgFile.existsSync()
-                                  ? Image.file(imgFile, fit: BoxFit.cover)
-                                  : Container(
-                                      color: Colors.orange.shade100,
-                                      child: const Icon(Icons.person_rounded),
+                          leading: Stack(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: SizedBox(
+                                  width: 56,
+                                  height: 56,
+                                  child: firstImg != null &&
+                                          firstImg.existsSync()
+                                      ? Image.file(firstImg, fit: BoxFit.cover)
+                                      : Container(
+                                          color: Colors.orange.shade100,
+                                          child:
+                                              const Icon(Icons.person_rounded),
+                                        ),
+                                ),
+                              ),
+                              if (photos.length > 1)
+                                Positioned(
+                                  right: 2,
+                                  bottom: 2,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 1,
                                     ),
-                            ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black87,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      '${photos.length}장',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                           title: Text(
                             card.displayLabel,
@@ -262,7 +342,10 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
                               ),
                               IconButton(
                                 onPressed: () => _openEditor(card),
-                                icon: const Icon(Icons.edit_rounded, size: 20),
+                                icon: const Icon(
+                                  Icons.edit_outlined,
+                                  size: 20,
+                                ),
                                 tooltip: '수정',
                               ),
                               IconButton(
@@ -309,91 +392,120 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
   }
 }
 
-class _AddGreetingScreen extends StatefulWidget {
+class _EditGreetingScreen extends StatefulWidget {
   final GreetingStorageService storage;
-  final GreetingCard? existingCard;
+  final GreetingCard? existing;
 
-  const _AddGreetingScreen({
+  const _EditGreetingScreen({
     required this.storage,
-    this.existingCard,
+    this.existing,
   });
 
   @override
-  State<_AddGreetingScreen> createState() => _AddGreetingScreenState();
+  State<_EditGreetingScreen> createState() => _EditGreetingScreenState();
 }
 
-class _AddGreetingScreenState extends State<_AddGreetingScreen> {
+class _EditGreetingScreenState extends State<_EditGreetingScreen> {
   final _relationController = TextEditingController();
   final _nameController = TextEditingController();
   final _messageController = TextEditingController();
   final AudioRecorder _recorder = AudioRecorder();
-  final AudioPlayer _previewPlayer = AudioPlayer();
+  final AudioPlayer _audioPreview = AudioPlayer();
 
-  String? _selectedPhotoPath;
-  bool _photoChanged = false;
+  final List<String> _photoPaths = [];
   String? _recordedAudioPath;
-  bool _audioChanged = false;
-
   bool _isRecording = false;
-  bool _isPlayingPreview = false;
+  bool _isPreviewing = false;
   int _recordSec = 0;
   Timer? _timer;
   bool _saving = false;
 
-  bool get _isEdit => widget.existingCard != null;
+  bool get _isEdit => widget.existing != null;
 
   @override
   void initState() {
     super.initState();
-    final card = widget.existingCard;
-    if (card != null) {
-      _relationController.text = card.relation;
-      _nameController.text = card.senderName;
-      _messageController.text = card.message;
-      _selectedPhotoPath = card.imagePath;
-      _recordedAudioPath = card.audioPath;
+    final e = widget.existing;
+    if (e != null) {
+      _relationController.text = e.relation;
+      _nameController.text = e.senderName;
+      _messageController.text = e.message;
+      _photoPaths.addAll(e.allImagePaths);
+      if (e.audioPath.trim().isNotEmpty) {
+        _recordedAudioPath = e.audioPath;
+      }
     }
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _audioPreview.dispose();
     _recorder.dispose();
-    _previewPlayer.dispose();
     _relationController.dispose();
     _nameController.dispose();
     _messageController.dispose();
     super.dispose();
   }
 
-  Future<void> _pickPhoto() async {
-    final res = await FilePicker.platform.pickFiles(type: FileType.image);
+  Future<void> _pickPhotos() async {
+    final res = await FilePicker.platform.pickFiles(
+      type: FileType.image,
+      allowMultiple: true,
+    );
     if (res == null || res.files.isEmpty) return;
-    final path = res.files.first.path;
-    if (path != null) {
+
+    final added = res.files
+        .map((f) => f.path)
+        .whereType<String>()
+        .where((p) => p.trim().isNotEmpty)
+        .toList();
+
+    if (added.isNotEmpty) {
       setState(() {
-        _selectedPhotoPath = path;
-        _photoChanged = true;
+        for (final p in added) {
+          if (!_photoPaths.contains(p)) {
+            _photoPaths.add(p);
+          }
+        }
       });
     }
   }
 
-  Future<void> _toggleRecord() async {
-    if (_isPlayingPreview) {
-      await _previewPlayer.stop();
-      setState(() => _isPlayingPreview = false);
+  Future<void> _toggleAudioPreview() async {
+    if (_recordedAudioPath == null) return;
+    if (_isPreviewing) {
+      await _audioPreview.stop();
+      setState(() => _isPreviewing = false);
+      return;
     }
+    try {
+      await _audioPreview.setFilePath(_recordedAudioPath!);
+      setState(() => _isPreviewing = true);
+      _audioPreview.playerStateStream.listen((state) {
+        if (state.processingState == ProcessingState.completed && mounted) {
+          setState(() => _isPreviewing = false);
+        }
+      });
+      await _audioPreview.play();
+    } catch (_) {
+      if (mounted) setState(() => _isPreviewing = false);
+    }
+  }
 
+  Future<void> _toggleRecord() async {
     if (_isRecording) {
       final path = await _recorder.stop();
       _timer?.cancel();
       setState(() {
         _isRecording = false;
-        _recordedAudioPath = path;
-        _audioChanged = true;
+        if (path != null) _recordedAudioPath = path;
       });
       return;
     }
+
+    await _audioPreview.stop();
+    if (mounted) setState(() => _isPreviewing = false);
 
     final status = await Permission.microphone.request();
     if (!status.isGranted) {
@@ -426,32 +538,10 @@ class _AddGreetingScreenState extends State<_AddGreetingScreen> {
     });
   }
 
-  Future<void> _toggleAudioPreview() async {
-    final path = _recordedAudioPath;
-    if (path == null) return;
-    if (_isPlayingPreview) {
-      await _previewPlayer.stop();
-      setState(() => _isPlayingPreview = false);
-      return;
-    }
-    try {
-      await _previewPlayer.setFilePath(path);
-      setState(() => _isPlayingPreview = true);
-      _previewPlayer.playerStateStream.listen((state) {
-        if (state.processingState == ProcessingState.completed && mounted) {
-          setState(() => _isPlayingPreview = false);
-        }
-      });
-      await _previewPlayer.play();
-    } catch (_) {
-      if (mounted) setState(() => _isPlayingPreview = false);
-    }
-  }
-
   Future<void> _save() async {
-    if (_selectedPhotoPath == null) {
+    if (_photoPaths.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('가족 사진을 먼저 선택해 주세요.')),
+        const SnackBar(content: Text('가족 사진을 1장 이상 선택해 주세요.')),
       );
       return;
     }
@@ -464,47 +554,37 @@ class _AddGreetingScreenState extends State<_AddGreetingScreen> {
 
     setState(() => _saving = true);
 
-    final id = widget.existingCard?.id ??
-        'g_${DateTime.now().millisecondsSinceEpoch}';
+    final id = widget.existing?.id ?? 'g_${DateTime.now().millisecondsSinceEpoch}';
+    final photoDir = await widget.storage.getPhotoDir();
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final List<String> savedPaths = [];
 
-    var finalPhotoPath = _selectedPhotoPath!;
-    if (!_isEdit || _photoChanged) {
-      final photoDir = await widget.storage.getPhotoDir();
-      final ext = _selectedPhotoPath!.contains('.')
-          ? _selectedPhotoPath!.split('.').last
-          : 'jpg';
-      finalPhotoPath =
-          '${photoDir.path}/${id}_${DateTime.now().millisecondsSinceEpoch}.$ext';
-      await File(_selectedPhotoPath!).copy(finalPhotoPath);
+    for (var i = 0; i < _photoPaths.length; i++) {
+      final src = _photoPaths[i];
+      if (src.startsWith(photoDir.path) && await File(src).exists()) {
+        savedPaths.add(src);
+        continue;
+      }
+      final ext = src.contains('.') ? src.split('.').last.toLowerCase() : 'jpg';
+      final dst = '${photoDir.path}/${id}_${ts}_$i.$ext';
+      await File(src).copy(dst);
+      savedPaths.add(dst);
     }
 
-    final finalAudioPath = _recordedAudioPath!;
-    final updatedCard = GreetingCard(
+    final card = GreetingCard(
       id: id,
       relation: _relationController.text.trim(),
       senderName: _nameController.text.trim(),
       message: _messageController.text.trim(),
-      imagePath: finalPhotoPath,
-      audioPath: finalAudioPath,
+      imagePath: savedPaths.first,
+      imagePaths: savedPaths,
+      audioPath: _recordedAudioPath!,
     );
 
     if (_isEdit) {
-      await widget.storage.updateCard(updatedCard);
+      await widget.storage.updateCard(card);
     } else {
-      await widget.storage.addCard(updatedCard);
-    }
-
-    // 수정으로 교체된 기존 파일 정리
-    final old = widget.existingCard;
-    if (old != null) {
-      if (_photoChanged && old.imagePath != finalPhotoPath) {
-        final f = File(old.imagePath);
-        if (await f.exists()) await f.delete();
-      }
-      if (_audioChanged && old.audioPath != finalAudioPath) {
-        final f = File(old.audioPath);
-        if (await f.exists()) await f.delete();
-      }
+      await widget.storage.addCard(card);
     }
 
     if (!mounted) return;
@@ -518,65 +598,136 @@ class _AddGreetingScreenState extends State<_AddGreetingScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          GestureDetector(
-            onTap: _pickPhoto,
-            child: Container(
-              height: 220,
-              decoration: BoxDecoration(
-                color: Colors.orange.shade50,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.orange.shade200),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '가족 사진 (${_photoPaths.length}장) — 여러 장이면 자동 전환',
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-              alignment: Alignment.center,
-              child: _selectedPhotoPath != null &&
-                      File(_selectedPhotoPath!).existsSync()
-                  ? Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(20),
-                          child: Image.file(
-                            File(_selectedPhotoPath!),
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                        Positioned(
-                          right: 10,
-                          bottom: 10,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black54,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: const Text(
-                              '눌러서 사진 변경',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    )
-                  : const Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.add_photo_alternate_rounded,
-                          size: 48,
-                          color: Colors.orange,
-                        ),
-                        SizedBox(height: 8),
-                        Text('여기를 눌러 가족 사진 선택'),
-                      ],
-                    ),
-            ),
+              TextButton.icon(
+                onPressed: _pickPhotos,
+                icon: const Icon(Icons.add_photo_alternate_rounded, size: 18),
+                label: const Text('사진 추가'),
+              ),
+            ],
           ),
+          const SizedBox(height: 8),
+          if (_photoPaths.isEmpty)
+            GestureDetector(
+              onTap: _pickPhotos,
+              child: Container(
+                height: 180,
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade50,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Colors.orange.shade200),
+                ),
+                alignment: Alignment.center,
+                child: const Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.add_photo_alternate_rounded,
+                      size: 48,
+                      color: Colors.orange,
+                    ),
+                    SizedBox(height: 8),
+                    Text('여기를 눌러 사진 선택 (여러 장 가능)'),
+                  ],
+                ),
+              ),
+            )
+          else
+            SizedBox(
+              height: 132,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _photoPaths.length + 1,
+                separatorBuilder: (_, __) => const SizedBox(width: 10),
+                itemBuilder: (context, idx) {
+                  if (idx == _photoPaths.length) {
+                    return GestureDetector(
+                      onTap: _pickPhotos,
+                      child: Container(
+                        width: 100,
+                        decoration: BoxDecoration(
+                          color: Colors.orange.shade50,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: Colors.orange.shade200),
+                        ),
+                        child: const Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.add_rounded, color: Colors.orange),
+                            SizedBox(height: 4),
+                            Text('추가', style: TextStyle(fontSize: 12)),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+                  final path = _photoPaths[idx];
+                  return Stack(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(14),
+                        child: SizedBox(
+                          width: 112,
+                          height: 132,
+                          child: Image.file(File(path), fit: BoxFit.cover),
+                        ),
+                      ),
+                      Positioned(
+                        top: 4,
+                        right: 4,
+                        child: GestureDetector(
+                          onTap: () =>
+                              setState(() => _photoPaths.removeAt(idx)),
+                          child: Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: const BoxDecoration(
+                              color: Colors.black54,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.close_rounded,
+                              size: 16,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 6,
+                        bottom: 6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black54,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '${idx + 1}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
           const SizedBox(height: 16),
           TextField(
             controller: _relationController,
@@ -619,7 +770,7 @@ class _AddGreetingScreenState extends State<_AddGreetingScreen> {
                   ),
                   label: Text(
                     _isRecording
-                        ? '녹음 중 (${_recordSec}초)'
+                        ? '녹음 중... (${_recordSec}초) 종료'
                         : (_recordedAudioPath != null
                             ? '목소리 다시 녹음'
                             : '목소리 녹음 시작'),
@@ -632,17 +783,17 @@ class _AddGreetingScreenState extends State<_AddGreetingScreen> {
               ),
               if (_recordedAudioPath != null && !_isRecording) ...[
                 const SizedBox(width: 8),
-                SizedBox(
-                  height: 54,
-                  child: FilledButton.tonalIcon(
-                    onPressed: _toggleAudioPreview,
-                    icon: Icon(
-                      _isPlayingPreview
-                          ? Icons.stop_rounded
-                          : Icons.play_arrow_rounded,
-                    ),
-                    label: const Text('듣기'),
+                FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 54),
                   ),
+                  onPressed: _toggleAudioPreview,
+                  icon: Icon(
+                    _isPreviewing
+                        ? Icons.stop_rounded
+                        : Icons.volume_up_rounded,
+                  ),
+                  label: Text(_isPreviewing ? '정지' : '들어보기'),
                 ),
               ],
             ],
@@ -654,9 +805,7 @@ class _AddGreetingScreenState extends State<_AddGreetingScreen> {
             ),
             onPressed: _saving ? null : _save,
             child: Text(
-              _saving
-                  ? '저장 중...'
-                  : (_isEdit ? '수정 내용 저장하기' : '저장하기'),
+              _saving ? '저장 중...' : (_isEdit ? '수정 내용 저장' : '저장하기'),
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
           ),
