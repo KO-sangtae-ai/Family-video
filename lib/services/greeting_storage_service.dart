@@ -58,20 +58,43 @@ class GreetingStorageService {
   Future<void> updateCard(GreetingCard updated) async {
     final cards = await loadAll();
     final idx = cards.indexWhere((c) => c.id == updated.id);
-    if (idx != -1) {
-      cards[idx] = updated;
+    if (idx == -1) {
+      cards.add(updated);
       await saveAll(cards);
+      return;
     }
+
+    final old = cards[idx];
+    final keepPhotos = updated.allImagePaths.toSet();
+    for (final oldPath in old.allImagePaths) {
+      if (!keepPhotos.contains(oldPath) && oldPath.trim().isNotEmpty) {
+        final f = File(oldPath);
+        if (await f.exists()) await f.delete();
+      }
+    }
+    if (old.audioPath != updated.audioPath && old.audioPath.trim().isNotEmpty) {
+      final af = File(old.audioPath);
+      if (await af.exists()) await af.delete();
+    }
+
+    cards[idx] = updated;
+    await saveAll(cards);
   }
 
   Future<void> deleteCard(String id) async {
     final cards = await loadAll();
     final target = cards.where((c) => c.id == id).toList();
     for (final c in target) {
-      final p = File(c.imagePath);
-      final a = File(c.audioPath);
-      if (await p.exists()) await p.delete();
-      if (await a.exists()) await a.delete();
+      for (final imgPath in c.allImagePaths) {
+        if (imgPath.trim().isNotEmpty) {
+          final p = File(imgPath);
+          if (await p.exists()) await p.delete();
+        }
+      }
+      if (c.audioPath.trim().isNotEmpty) {
+        final a = File(c.audioPath);
+        if (await a.exists()) await a.delete();
+      }
     }
     cards.removeWhere((c) => c.id == id);
     await saveAll(cards);
@@ -94,27 +117,39 @@ class GreetingStorageService {
     final cards = cardsToExport ?? await loadAll();
     final packed = [];
 
-
     for (final c in cards) {
-      final imgFile = File(c.imagePath);
       final audFile = File(c.audioPath);
-      final imgExt = c.imagePath.contains('.')
-          ? c.imagePath.split('.').last.toLowerCase()
-          : 'jpg';
       final audExt = c.audioPath.contains('.')
           ? c.audioPath.split('.').last.toLowerCase()
           : 'm4a';
+
+      final images = [];
+      for (final path in c.allImagePaths) {
+        final imgFile = File(path);
+        if (!await imgFile.exists()) continue;
+        final ext = path.contains('.')
+            ? path.split('.').last.toLowerCase()
+            : 'jpg';
+        final b64 = base64Encode(await imgFile.readAsBytes());
+        images.add({'ext': ext, 'b64': b64});
+      }
+
+      final firstExt = images.isNotEmpty
+          ? ((images.first as Map)['ext'] as String? ?? 'jpg')
+          : 'jpg';
+      final firstB64 = images.isNotEmpty
+          ? ((images.first as Map)['b64'] as String? ?? '')
+          : '';
 
       packed.add({
         'id': c.id,
         'relation': c.relation,
         'senderName': c.senderName,
         'message': c.message,
-        'imageExt': imgExt,
+        'imageExt': firstExt,
+        'imageB64': firstB64,
+        'images': images,
         'audioExt': audExt,
-        'imageB64': await imgFile.exists()
-            ? base64Encode(await imgFile.readAsBytes())
-            : '',
         'audioB64': await audFile.exists()
             ? base64Encode(await audFile.readAsBytes())
             : '',
@@ -123,7 +158,7 @@ class GreetingStorageService {
 
     final bundle = {
       'app': 'family_greeting_app',
-      'version': 1,
+      'version': 2,
       'cards': packed,
     };
 
@@ -154,17 +189,34 @@ class GreetingStorageService {
           'g_${DateTime.now().millisecondsSinceEpoch}_$added';
       if (existingIds.contains(id)) continue;
 
-      final imgExt = (item['imageExt'] as String?) ?? 'jpg';
-      final audExt = (item['audioExt'] as String?) ?? 'm4a';
-      final imgB64 = (item['imageB64'] as String?) ?? '';
-      final audB64 = (item['audioB64'] as String?) ?? '';
-
-      final imgPath = '${photoDir.path}/$id.$imgExt';
-      final audPath = '${audioDir.path}/$id.$audExt';
-
-      if (imgB64.isNotEmpty) {
-        await File(imgPath).writeAsBytes(base64Decode(imgB64), flush: true);
+      final List<String> savedPhotoPaths = [];
+      final rawImages = item['images'];
+      if (rawImages is List && rawImages.isNotEmpty) {
+        for (var i = 0; i < rawImages.length; i++) {
+          final entry = rawImages[i];
+          if (entry is! Map) continue;
+          final ext = (entry['ext'] as String?) ?? 'jpg';
+          final b64 = (entry['b64'] as String?) ?? '';
+          if (b64.isEmpty) continue;
+          final p = '${photoDir.path}/${id}_$i.$ext';
+          await File(p).writeAsBytes(base64Decode(b64), flush: true);
+          savedPhotoPaths.add(p);
+        }
       }
+
+      if (savedPhotoPaths.isEmpty) {
+        final imgExt = (item['imageExt'] as String?) ?? 'jpg';
+        final imgB64 = (item['imageB64'] as String?) ?? '';
+        if (imgB64.isNotEmpty) {
+          final imgPath = '${photoDir.path}/$id.$imgExt';
+          await File(imgPath).writeAsBytes(base64Decode(imgB64), flush: true);
+          savedPhotoPaths.add(imgPath);
+        }
+      }
+
+      final audExt = (item['audioExt'] as String?) ?? 'm4a';
+      final audB64 = (item['audioB64'] as String?) ?? '';
+      final audPath = '${audioDir.path}/$id.$audExt';
       if (audB64.isNotEmpty) {
         await File(audPath).writeAsBytes(base64Decode(audB64), flush: true);
       }
@@ -175,7 +227,8 @@ class GreetingStorageService {
           relation: (item['relation'] as String?) ?? '',
           senderName: (item['senderName'] as String?) ?? '',
           message: (item['message'] as String?) ?? '',
-          imagePath: imgPath,
+          imagePath: savedPhotoPaths.isNotEmpty ? savedPhotoPaths.first : '',
+          imagePaths: savedPhotoPaths,
           audioPath: audPath,
         ),
       );
