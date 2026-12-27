@@ -1,7 +1,7 @@
 name: family_greeting_app
 description: 어머니를 위한 가족 사진·음성 연속 반복 안부 앱 (가족영상)
 publish_to: 'none'
-version: 1.1.0+2
+version: 1.2.0+3
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
