@@ -92,7 +92,8 @@ class GreetingStorageService {
 
   Future<File> exportBundleFile([List<GreetingCard>? cardsToExport]) async {
     final cards = cardsToExport ?? await loadAll();
-    final packed = >[];
+    final packed = [];
+
 
     for (final c in cards) {
       final imgFile = File(c.imagePath);
