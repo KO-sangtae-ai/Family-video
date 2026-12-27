@@ -6,6 +6,7 @@ class GreetingCard {
   final String imagePath;
   final List<String> imagePaths;
   final String audioPath;
+  final String videoPath;
   final bool hidden;
 
   const GreetingCard({
@@ -16,8 +17,11 @@ class GreetingCard {
     required this.imagePath,
     this.imagePaths = const [],
     required this.audioPath,
+    this.videoPath = '',
     this.hidden = false,
   });
+
+  bool get hasVideo => videoPath.trim().isNotEmpty;
 
   List<String> get allImagePaths {
     final cleaned = imagePaths.where((p) => p.trim().isNotEmpty).toList();
@@ -43,6 +47,7 @@ class GreetingCard {
     String? imagePath,
     List<String>? imagePaths,
     String? audioPath,
+    String? videoPath,
     bool? hidden,
   }) {
     return GreetingCard(
@@ -53,6 +58,7 @@ class GreetingCard {
       imagePath: imagePath ?? this.imagePath,
       imagePaths: imagePaths ?? this.imagePaths,
       audioPath: audioPath ?? this.audioPath,
+      videoPath: videoPath ?? this.videoPath,
       hidden: hidden ?? this.hidden,
     );
   }
@@ -67,6 +73,7 @@ class GreetingCard {
       'imagePath': paths.isNotEmpty ? paths.first : imagePath,
       'imagePaths': paths,
       'audioPath': audioPath,
+      'videoPath': videoPath,
       'hidden': hidden,
     };
   }
@@ -92,6 +99,7 @@ class GreetingCard {
       imagePath: parsed.isNotEmpty ? parsed.first : single,
       imagePaths: parsed,
       audioPath: (json['audioPath'] as String?) ?? '',
+      videoPath: (json['videoPath'] as String?) ?? '',
       hidden: (json['hidden'] as bool?) ?? false,
     );
   }
