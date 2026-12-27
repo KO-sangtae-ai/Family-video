@@ -55,6 +55,15 @@ class GreetingStorageService {
     await saveAll(cards);
   }
 
+  Future<void> updateCard(GreetingCard updated) async {
+    final cards = await loadAll();
+    final idx = cards.indexWhere((c) => c.id == updated.id);
+    if (idx != -1) {
+      cards[idx] = updated;
+      await saveAll(cards);
+    }
+  }
+
   Future<void> deleteCard(String id) async {
     final cards = await loadAll();
     final target = cards.where((c) => c.id == id).toList();
@@ -83,7 +92,7 @@ class GreetingStorageService {
 
   Future<File> exportBundleFile([List<GreetingCard>? cardsToExport]) async {
     final cards = cardsToExport ?? await loadAll();
-    final packed = <Map<String, dynamic>>[];
+    final packed = >[];
 
     for (final c in cards) {
       final imgFile = File(c.imagePath);
