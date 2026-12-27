@@ -7,6 +7,7 @@ import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/greeting_card.dart';
+import '../models/play_settings.dart';
 
 Uint8List? _compressPhotoInIsolate(Uint8List rawBytes) {
   try {
@@ -296,5 +297,25 @@ class GreetingStorageService {
 
     await saveAll(existing);
     return added;
+  }
+
+  Future<PlaySettings> loadPlaySettings() async {
+    try {
+      final dir = await _baseDir();
+      final file = File('${dir.path}/play_settings.json');
+      if (!await file.exists()) return const PlaySettings();
+      final raw = await file.readAsString();
+      if (raw.trim().isEmpty) return const PlaySettings();
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      return PlaySettings.fromJson(decoded);
+    } catch (_) {
+      return const PlaySettings();
+    }
+  }
+
+  Future<void> savePlaySettings(PlaySettings settings) async {
+    final dir = await _baseDir();
+    final file = File('${dir.path}/play_settings.json');
+    await file.writeAsString(jsonEncode(settings.toJson()));
   }
 }
