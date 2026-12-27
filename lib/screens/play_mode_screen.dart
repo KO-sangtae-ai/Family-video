@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../models/greeting_card.dart';
@@ -25,25 +26,33 @@ class PlayModeScreen extends StatefulWidget {
 }
 
 class _PlayModeScreenState extends State<PlayModeScreen>
-    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   static const _bgIvory = Color(0xFFFBF6EC);
   static const _cardBorder = Color(0xFFE6DAC5);
+  static const _glowColor = Color(0xFFD89A3E);
   static const _badgeBg = Color(0xFFEFBD65);
   static const _badgeText = Color(0xFF2D1B06);
   static const _inkDark = Color(0xFF2C2219);
   static const _inkSoft = Color(0xFF7B6B58);
 
   final AudioPlayer _player = AudioPlayer();
+  VideoPlayerController? _videoController;
+  bool _videoReady = false;
+  bool _videoCompleted = false;
+
   StreamSubscription<PlayerState>? _stateSub;
   Timer? _advanceTimer;
   Timer? _photoTimer;
   Timer? _sleepTimer;
   Timer? _exitHoldTimer;
   Timer? _progressTimer;
-  late final AnimationController _zoomController;
+
+  late final AnimationController _motionController;
+  late final AnimationController _glowController;
 
   int _currentIndex = 0;
   int _photoIndex = 0;
+  int _motionVariant = 0;
   bool _stoppedByLifecycle = false;
   bool _finishedByTimer = false;
   int? _remainingSeconds;
@@ -55,10 +64,14 @@ class _PlayModeScreenState extends State<PlayModeScreen>
     WidgetsBinding.instance.addObserver(this);
     WakelockPlus.enable();
 
-    _zoomController = AnimationController(
+    _motionController = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 10),
+      duration: Duration(milliseconds: widget.settings.slideMillis + 600),
     );
+    _glowController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
+    )..repeat(reverse: true);
 
     if (widget.timerMinutes != null && widget.timerMinutes! > 0) {
       _remainingSeconds = widget.timerMinutes! * 60;
@@ -91,15 +104,45 @@ class _PlayModeScreenState extends State<PlayModeScreen>
     }
   }
 
+  void _onVideoTick() {
+    final vc = _videoController;
+    if (vc == null || !vc.value.isInitialized || _videoCompleted) return;
+    final dur = vc.value.duration;
+    final pos = vc.value.position;
+    if (dur.inMilliseconds > 0 &&
+        pos.inMilliseconds >= dur.inMilliseconds - 150 &&
+        !vc.value.isPlaying) {
+      _videoCompleted = true;
+      _scheduleNext(const Duration(milliseconds: 1200));
+    }
+  }
+
+  Future<void> _disposeVideo() async {
+    final vc = _videoController;
+    _videoController = null;
+    _videoReady = false;
+    _videoCompleted = false;
+    if (vc != null) {
+      vc.removeListener(_onVideoTick);
+      await vc.pause();
+      await vc.dispose();
+    }
+  }
+
   Future<void> _pauseEverything() async {
     _stoppedByLifecycle = true;
     _advanceTimer?.cancel();
     _photoTimer?.cancel();
-    _zoomController.stop();
+    _motionController.stop();
+    _glowController.stop();
     await _stateSub?.cancel();
     _stateSub = null;
     if (_player.playing) {
       await _player.stop();
+    }
+    final vc = _videoController;
+    if (vc != null && vc.value.isPlaying) {
+      await vc.pause();
     }
   }
 
@@ -107,9 +150,19 @@ class _PlayModeScreenState extends State<PlayModeScreen>
     _sleepTimer?.cancel();
     _finishedByTimer = true;
     await _pauseEverything();
+    await _disposeVideo();
     await WakelockPlus.disable();
     if (mounted) {
       setState(() => _remainingSeconds = 0);
+    }
+  }
+
+  void _startMotion() {
+    _motionController
+      ..reset()
+      ..forward();
+    if (!_glowController.isAnimating && !_finishedByTimer) {
+      _glowController.repeat(reverse: true);
     }
   }
 
@@ -122,10 +175,9 @@ class _PlayModeScreenState extends State<PlayModeScreen>
       if (!mounted || _stoppedByLifecycle || _finishedByTimer) return;
       setState(() {
         _photoIndex = (_photoIndex + 1) % photos.length;
+        _motionVariant = (_motionVariant + 1) % 4;
       });
-      _zoomController
-        ..reset()
-        ..forward();
+      _startMotion();
     });
   }
 
@@ -136,18 +188,52 @@ class _PlayModeScreenState extends State<PlayModeScreen>
     _photoTimer?.cancel();
     await _stateSub?.cancel();
     _stateSub = null;
+    if (_player.playing) {
+      await _player.stop();
+    }
+    await _disposeVideo();
 
     final card = widget.cards[_currentIndex];
-    final photos = card.allImagePaths;
     if (mounted) {
-      setState(() => _photoIndex = 0);
+      setState(() {
+        _photoIndex = 0;
+        _motionVariant = (_currentIndex) % 4;
+      });
     }
-    _zoomController
-      ..reset()
-      ..forward();
+
+    // Option A: Real MP4 video playback
+    if (card.hasVideo && File(card.videoPath).existsSync()) {
+      try {
+        final vc = VideoPlayerController.file(File(card.videoPath));
+        _videoController = vc;
+        _videoCompleted = false;
+        await vc.initialize();
+        if (!mounted || _stoppedByLifecycle || _finishedByTimer) {
+          await _disposeVideo();
+          return;
+        }
+        await vc.setLooping(false);
+        await vc.setVolume(1.0);
+        vc.addListener(_onVideoTick);
+        setState(() => _videoReady = true);
+        if (!_glowController.isAnimating) {
+          _glowController.repeat(reverse: true);
+        }
+        await vc.play();
+        return;
+      } catch (_) {
+        await _disposeVideo();
+      }
+    }
+
+    // Option B: Photos with gentle Ken Burns pan/zoom + breathing frame
+    final photos = card.allImagePaths;
+    _startMotion();
 
     final audioFile = File(card.audioPath);
-    if (!audioFile.existsSync() || audioFile.lengthSync() == 0) {
+    if (card.audioPath.trim().isEmpty ||
+        !audioFile.existsSync() ||
+        audioFile.lengthSync() == 0) {
       final perPhotoSec = widget.settings.slideMillis / 1000.0;
       final fallbackDuration = Duration(
         milliseconds: photos.length > 1
@@ -199,6 +285,7 @@ class _PlayModeScreenState extends State<PlayModeScreen>
     _exitHoldTimer = Timer(const Duration(seconds: 3), () async {
       _cancelExitHold();
       await _pauseEverything();
+      await _disposeVideo();
       if (mounted) Navigator.of(context).pop();
     });
   }
@@ -221,6 +308,71 @@ class _PlayModeScreenState extends State<PlayModeScreen>
     return '${sec}초 남음';
   }
 
+  Widget _buildAnimatedPhoto(File imageFile, bool exists) {
+    if (!exists) {
+      return const Padding(
+        padding: EdgeInsets.all(36),
+        child: Icon(
+          Icons.photo_rounded,
+          size: 64,
+          color: Color(0xFFCBBBA4),
+        ),
+      );
+    }
+
+    final curved = CurvedAnimation(
+      parent: _motionController,
+      curve: Curves.easeInOutSine,
+    );
+
+    // 4 gentle Ken Burns directions so still photos feel warm and alive
+    Offset beginOffset;
+    Offset endOffset;
+    double beginScale;
+    double endScale;
+    switch (_motionVariant) {
+      case 0:
+        beginOffset = const Offset(-0.025, 0.0);
+        endOffset = const Offset(0.025, 0.0);
+        beginScale = 1.05;
+        endScale = 1.11;
+        break;
+      case 1:
+        beginOffset = const Offset(0.025, 0.0);
+        endOffset = const Offset(-0.025, 0.0);
+        beginScale = 1.10;
+        endScale = 1.05;
+        break;
+      case 2:
+        beginOffset = const Offset(0.0, 0.02);
+        endOffset = const Offset(0.0, -0.02);
+        beginScale = 1.06;
+        endScale = 1.12;
+        break;
+      default:
+        beginOffset = Offset.zero;
+        endOffset = Offset.zero;
+        beginScale = 1.0;
+        endScale = 1.09;
+        break;
+    }
+
+    return AnimatedBuilder(
+      animation: curved,
+      builder: (_, child) {
+        final t = curved.value;
+        final dx = beginOffset.dx + (endOffset.dx - beginOffset.dx) * t;
+        final dy = beginOffset.dy + (endOffset.dy - beginOffset.dy) * t;
+        final sc = beginScale + (endScale - beginScale) * t;
+        return FractionalTranslation(
+          translation: Offset(dx, dy),
+          child: Transform.scale(scale: sc, child: child),
+        );
+      },
+      child: Image.file(imageFile, fit: BoxFit.contain),
+    );
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -229,7 +381,9 @@ class _PlayModeScreenState extends State<PlayModeScreen>
     _advanceTimer?.cancel();
     _photoTimer?.cancel();
     _stateSub?.cancel();
-    _zoomController.dispose();
+    _disposeVideo();
+    _motionController.dispose();
+    _glowController.dispose();
     _player.dispose();
     WakelockPlus.disable();
     super.dispose();
@@ -242,6 +396,8 @@ class _PlayModeScreenState extends State<PlayModeScreen>
     final safePhotoIdx = photos.isEmpty ? 0 : (_photoIndex % photos.length);
     final currentPhotoPath = photos.isNotEmpty ? photos[safePhotoIdx] : '';
     final imageFile = File(currentPhotoPath);
+    final showingVideo =
+        _videoReady && _videoController != null && _videoController!.value.isInitialized;
 
     return PopScope(
       canPop: false,
@@ -330,68 +486,74 @@ class _PlayModeScreenState extends State<PlayModeScreen>
                                 ),
                               ),
                               SizedBox(height: isCompact ? 8 : 14),
-                              Container(
-                                constraints: BoxConstraints(
-                                  maxWidth: maxPhotoW,
-                                  maxHeight: maxPhotoH,
-                                ),
-                                padding: EdgeInsets.all(isCompact ? 6 : 10),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: _cardBorder,
-                                    width: 1.5,
-                                  ),
-                                  boxShadow: const [
-                                    BoxShadow(
-                                      color: Color(0x146D4C2F),
-                                      blurRadius: 16,
-                                      offset: Offset(0, 6),
+                              AnimatedBuilder(
+                                animation: _glowController,
+                                builder: (_, child) {
+                                  final glow = _glowController.value;
+                                  final borderColor = Color.lerp(
+                                    _cardBorder,
+                                    _glowColor,
+                                    0.35 + glow * 0.45,
+                                  )!;
+                                  return Container(
+                                    constraints: BoxConstraints(
+                                      maxWidth: maxPhotoW,
+                                      maxHeight: maxPhotoH,
                                     ),
-                                  ],
-                                ),
+                                    padding: EdgeInsets.all(isCompact ? 6 : 10),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(
+                                        color: borderColor,
+                                        width: 1.8 + glow * 1.4,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: _glowColor.withValues(
+                                            alpha: 0.10 + glow * 0.16,
+                                          ),
+                                          blurRadius: 14 + glow * 12,
+                                          offset: const Offset(0, 5),
+                                        ),
+                                      ],
+                                    ),
+                                    child: child,
+                                  );
+                                },
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(14),
-                                  child: AnimatedSwitcher(
-                                    duration:
-                                        const Duration(milliseconds: 700),
-                                    child: Container(
-                                      key: ValueKey(
-                                        '${card.id}_$safePhotoIdx',
-                                      ),
-                                      color: const Color(0xFFF3ECDF),
-                                      alignment: Alignment.center,
-                                      child: ScaleTransition(
-                                        scale: Tween<double>(
-                                          begin: 1.0,
-                                          end: 1.04,
-                                        ).animate(
-                                          CurvedAnimation(
-                                            parent: _zoomController,
-                                            curve: Curves.easeOut,
+                                  child: showingVideo
+                                      ? AspectRatio(
+                                          aspectRatio: _videoController!
+                                                      .value.aspectRatio >
+                                                  0
+                                              ? _videoController!
+                                                  .value.aspectRatio
+                                              : 4 / 3,
+                                          child:
+                                              VideoPlayer(_videoController!),
+                                        )
+                                      : AnimatedSwitcher(
+                                          duration: const Duration(
+                                            milliseconds: 700,
+                                          ),
+                                          child: Container(
+                                            key: ValueKey(
+                                              '${card.id}_$safePhotoIdx',
+                                            ),
+                                            color: const Color(0xFFF3ECDF),
+                                            alignment: Alignment.center,
+                                            child: _buildAnimatedPhoto(
+                                              imageFile,
+                                              currentPhotoPath.isNotEmpty &&
+                                                  imageFile.existsSync(),
+                                            ),
                                           ),
                                         ),
-                                        child: currentPhotoPath.isNotEmpty &&
-                                                imageFile.existsSync()
-                                            ? Image.file(
-                                                imageFile,
-                                                fit: BoxFit.contain,
-                                              )
-                                            : const Padding(
-                                                padding: EdgeInsets.all(36),
-                                                child: Icon(
-                                                  Icons.photo_rounded,
-                                                  size: 64,
-                                                  color: Color(0xFFCBBBA4),
-                                                ),
-                                              ),
-                                      ),
-                                    ),
-                                  ),
                                 ),
                               ),
-                              if (photos.length > 1) ...[
+                              if (!showingVideo && photos.length > 1) ...[
                                 SizedBox(height: isCompact ? 6 : 10),
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.center,

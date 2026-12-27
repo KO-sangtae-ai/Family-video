@@ -594,20 +594,29 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
                                             child: SizedBox(
                                               width: 44,
                                               height: 44,
-                                              child: firstImg != null &&
-                                                      firstImg.existsSync()
-                                                  ? Image.file(
-                                                      firstImg,
-                                                      fit: BoxFit.cover,
-                                                    )
-                                                  : Container(
-                                                      color: Colors
-                                                          .orange.shade100,
+                                              child: card.hasVideo
+                                                  ? Container(
+                                                      color: const Color(0xFF4E342E),
                                                       child: const Icon(
-                                                        Icons.person_rounded,
-                                                        size: 22,
+                                                        Icons.videocam_rounded,
+                                                        color: Colors.amberAccent,
+                                                        size: 24,
                                                       ),
-                                                    ),
+                                                    )
+                                                  : (firstImg != null &&
+                                                          firstImg.existsSync()
+                                                      ? Image.file(
+                                                          firstImg,
+                                                          fit: BoxFit.cover,
+                                                        )
+                                                      : Container(
+                                                          color: Colors
+                                                              .orange.shade100,
+                                                          child: const Icon(
+                                                            Icons.person_rounded,
+                                                            size: 22,
+                                                          ),
+                                                        )),
                                             ),
                                           ),
                                           if (photos.length > 1)
@@ -796,6 +805,9 @@ class _EditGreetingScreenState extends State<_EditGreetingScreen> {
   final AudioPlayer _audioPreview = AudioPlayer();
 
   final List<String> _photoPaths = [];
+  String? _selectedVideoPath;
+  int? _videoSizeBytes;
+  bool _useVideo = false;
   String? _recordedAudioPath;
   bool _isRecording = false;
   bool _isPreviewing = false;
@@ -814,6 +826,14 @@ class _EditGreetingScreenState extends State<_EditGreetingScreen> {
       _nameController.text = e.senderName;
       _messageController.text = e.message;
       _photoPaths.addAll(e.allImagePaths);
+      if (e.hasVideo) {
+        _useVideo = true;
+        _selectedVideoPath = e.videoPath;
+        final vf = File(e.videoPath);
+        if (vf.existsSync()) {
+          _videoSizeBytes = vf.lengthSync();
+        }
+      }
       if (e.audioPath.trim().isNotEmpty) {
         _recordedAudioPath = e.audioPath;
       }
@@ -853,6 +873,31 @@ class _EditGreetingScreenState extends State<_EditGreetingScreen> {
         }
       });
     }
+  }
+
+  Future<void> _pickVideo() async {
+    final res = await FilePicker.platform.pickFiles(
+      type: FileType.video,
+      allowMultiple: false,
+    );
+    if (res == null || res.files.isEmpty) return;
+    final p = res.files.first.path;
+    if (p == null || p.trim().isEmpty) return;
+    final f = File(p);
+    final size = await f.exists() ? await f.length() : 0;
+    if (!mounted) return;
+    setState(() {
+      _selectedVideoPath = p;
+      _videoSizeBytes = size;
+      _useVideo = true;
+    });
+  }
+
+  String _formatFileSize(int bytes) {
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / 1024).round()} KB';
   }
 
   Future<void> _toggleAudioPreview() async {
@@ -922,35 +967,59 @@ class _EditGreetingScreenState extends State<_EditGreetingScreen> {
   }
 
   Future<void> _save() async {
-    if (_photoPaths.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('가족 사진을 1장 이상 선택해 주세요.')),
-      );
-      return;
-    }
-    if (_recordedAudioPath == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('어머니께 전할 목소리를 녹음해 주세요.')),
-      );
-      return;
+    if (_useVideo) {
+      if (_selectedVideoPath == null || _selectedVideoPath!.trim().isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('짧은 가족 동영상(MP4)을 선택해 주세요.')),
+        );
+        return;
+      }
+    } else {
+      if (_photoPaths.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('가족 사진을 1장 이상 선택해 주세요.')),
+        );
+        return;
+      }
+      if (_recordedAudioPath == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('어머니께 전할 목소리를 녹음해 주세요.')),
+        );
+        return;
+      }
     }
 
     setState(() => _saving = true);
 
     final id = widget.existing?.id ?? 'g_${DateTime.now().millisecondsSinceEpoch}';
-    final photoDir = await widget.storage.getPhotoDir();
     final ts = DateTime.now().millisecondsSinceEpoch;
+
+    String savedVideoPath = '';
     final List<String> savedPaths = [];
 
-    for (var i = 0; i < _photoPaths.length; i++) {
-      final src = _photoPaths[i];
-      if (src.startsWith(photoDir.path) && await File(src).exists()) {
-        savedPaths.add(src);
-        continue;
+    if (_useVideo) {
+      final videoDir = await widget.storage.getVideoDir();
+      final src = _selectedVideoPath!;
+      if (src.startsWith(videoDir.path) && await File(src).exists()) {
+        savedVideoPath = src;
+      } else {
+        final ext = src.contains('.') ? src.split('.').last.toLowerCase() : 'mp4';
+        final dst = '${videoDir.path}/${id}_$ts.$ext';
+        await File(src).copy(dst);
+        savedVideoPath = dst;
       }
-      final dstBase = '${photoDir.path}/${id}_${ts}_$i';
-      final saved = await widget.storage.saveCompressedPhoto(src, dstBase);
-      savedPaths.add(saved);
+    } else {
+      final photoDir = await widget.storage.getPhotoDir();
+      for (var i = 0; i < _photoPaths.length; i++) {
+        final src = _photoPaths[i];
+        if (src.startsWith(photoDir.path) && await File(src).exists()) {
+          savedPaths.add(src);
+          continue;
+        }
+        final dstBase = '${photoDir.path}/${id}_${ts}_$i';
+        final saved = await widget.storage.saveCompressedPhoto(src, dstBase);
+        savedPaths.add(saved);
+      }
     }
 
     final card = GreetingCard(
@@ -958,9 +1027,10 @@ class _EditGreetingScreenState extends State<_EditGreetingScreen> {
       relation: _relationController.text.trim(),
       senderName: _nameController.text.trim(),
       message: _messageController.text.trim(),
-      imagePath: savedPaths.first,
+      imagePath: savedPaths.isNotEmpty ? savedPaths.first : '',
       imagePaths: savedPaths,
-      audioPath: _recordedAudioPath!,
+      audioPath: _useVideo ? '' : (_recordedAudioPath ?? ''),
+      videoPath: savedVideoPath,
       hidden: widget.existing?.hidden ?? false,
     );
 
@@ -981,6 +1051,103 @@ class _EditGreetingScreenState extends State<_EditGreetingScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          Row(
+            children: [
+              Expanded(
+                child: ChoiceChip(
+                  label: const Center(child: Text('사진 (여러 장 가능)')),
+                  selected: !_useVideo,
+                  onSelected: (_) => setState(() => _useVideo = false),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ChoiceChip(
+                  label: const Center(child: Text('짧은 동영상 (MP4)')),
+                  selected: _useVideo,
+                  onSelected: (_) => setState(() => _useVideo = true),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_useVideo) ...[
+            GestureDetector(
+              onTap: _pickVideo,
+              child: Container(
+                height: 160,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.amber.shade50,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Colors.amber.shade300),
+                ),
+                alignment: Alignment.center,
+                child: _selectedVideoPath == null
+                    ? const Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.video_library_rounded,
+                            size: 46,
+                            color: Color(0xFFD19338),
+                          ),
+                          SizedBox(height: 8),
+                          Text(
+                            '여기를 눌러 짧은 동영상 선택',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          SizedBox(height: 4),
+                          Text(
+                            '카톡 공유를 위해 10~15초 이내 권장',
+                            style: TextStyle(fontSize: 12, color: Colors.black54),
+                          ),
+                        ],
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.check_circle_rounded,
+                            size: 42,
+                            color: Colors.green,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            _selectedVideoPath!.split('/').last,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          if (_videoSizeBytes != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              '용량: ${_formatFileSize(_videoSizeBytes!)}'
+                              '${_videoSizeBytes! > 25 * 1024 * 1024 ? ' (용량이 커서 카톡 전송이 느릴 수 있어요)' : ''}',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: _videoSizeBytes! > 25 * 1024 * 1024
+                                    ? Colors.redAccent
+                                    : Colors.black54,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 6),
+                          const Text(
+                            '다른 영상으로 바꾸려면 여기를 누르세요',
+                            style: TextStyle(fontSize: 12, color: Colors.black54),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              '※ 동영상은 촬영된 목소리가 그대로 나와 따로 녹음하지 않아도 됩니다.',
+              style: TextStyle(fontSize: 12, color: Colors.black54),
+            ),
+          ] else ...[
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -1111,6 +1278,7 @@ class _EditGreetingScreenState extends State<_EditGreetingScreen> {
                 },
               ),
             ),
+          ],
           const SizedBox(height: 16),
           TextField(
             controller: _relationController,
@@ -1137,6 +1305,7 @@ class _EditGreetingScreenState extends State<_EditGreetingScreen> {
               border: OutlineInputBorder(),
             ),
           ),
+          if (!_useVideo) ...[
           const SizedBox(height: 18),
           Row(
             children: [
@@ -1181,6 +1350,7 @@ class _EditGreetingScreenState extends State<_EditGreetingScreen> {
               ],
             ],
           ),
+          ],
           const SizedBox(height: 16),
           FilledButton(
             style: FilledButton.styleFrom(
