@@ -40,6 +40,13 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
     setState(() => _cards = loaded);
   }
 
+  String _formatBytes(int bytes) {
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / 1024).round()} KB';
+  }
+
   Future<void> _openEditor([GreetingCard? existing]) async {
     await _previewPlayer.stop();
     if (mounted) setState(() => _playingId = null);
@@ -57,7 +64,16 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
   }
 
   Future<void> _startPlaybackWithTimer() async {
-    if (_cards.isEmpty) return;
+    final visibleCards = _cards.where((c) => !c.hidden).toList();
+    if (visibleCards.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('표시 중인 안부가 없어요. 눈 아이콘을 눌러 켜주세요.'),
+        ),
+      );
+      return;
+    }
+
     await _previewPlayer.stop();
     if (mounted) setState(() => _playingId = null);
     if (!mounted) return;
@@ -69,11 +85,14 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 4, 20, 10),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
               child: Text(
-                '재생 시간 선택',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                '재생 시간 선택 (${visibleCards.length}개)',
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
             ListTile(
@@ -107,7 +126,7 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => PlayModeScreen(
-          cards: _cards,
+          cards: visibleCards,
           timerMinutes: _lastTimerMinutes,
         ),
       ),
@@ -120,9 +139,11 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
     setState(() => _busy = true);
     try {
       final file = await widget.storage.exportBundleFile(target);
+      final sizeStr = _formatBytes(await file.length());
       await Share.shareXFiles(
         [XFile(file.path)],
-        text: '가족영상 안부 파일 (${target.length}개) — 앱의 [파일 합치기] 버튼으로 불러오세요.',
+        text:
+            '가족영상 안부 파일 (${target.length}개, $sizeStr) — 앱의 [파일 합치기] 버튼으로 불러오세요.',
       );
     } catch (e) {
       if (!mounted) return;
@@ -131,6 +152,59 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
       );
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _saveBackupToDevice() async {
+    if (_cards.isEmpty || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final file = await widget.storage.exportBundleFile(_cards);
+      final bytes = await file.readAsBytes();
+      final sizeStr = _formatBytes(bytes.length);
+      final fileName = '가족영상_백업_${DateTime.now().month}_${DateTime.now().day}.json';
+
+      final savedPath = await FilePicker.platform.saveFile(
+        dialogTitle: '가족영상 백업 파일 저장',
+        fileName: fileName,
+        bytes: bytes,
+      );
+      if (!mounted || savedPath == null) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('백업 저장 완료! ($sizeStr)')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('백업 저장 실패: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _confirmDelete(GreetingCard card) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('안부 삭제'),
+        content: Text('"${card.displayLabel}" 안부를 정말 삭제할까요?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('취소'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('삭제'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await widget.storage.deleteCard(card.id);
+      await _reload();
     }
   }
 
@@ -224,24 +298,34 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
             child: Row(
               children: [
                 Expanded(
                   child: FilledButton.tonalIcon(
                     onPressed: _busy ? null : _importAndMerge,
-                    icon: const Icon(Icons.merge_type_rounded, size: 18),
-                    label: const Text('파일 합치기'),
+                    icon: const Icon(Icons.merge_type_rounded, size: 17),
+                    label: const Text('합치기', style: TextStyle(fontSize: 13)),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: (_busy || _cards.isEmpty)
+                        ? null
+                        : _saveBackupToDevice,
+                    icon: const Icon(Icons.save_alt_rounded, size: 17),
+                    label: const Text('백업 저장', style: TextStyle(fontSize: 13)),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 Expanded(
                   child: FilledButton.tonalIcon(
                     onPressed: (_busy || _cards.isEmpty)
                         ? null
                         : () => _shareCards(),
-                    icon: const Icon(Icons.share_rounded, size: 18),
-                    label: const Text('전체 공유(카톡)'),
+                    icon: const Icon(Icons.share_rounded, size: 17),
+                    label: const Text('전체 공유', style: TextStyle(fontSize: 13)),
                   ),
                 ),
               ],
@@ -253,14 +337,14 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
                     child: Padding(
                       padding: EdgeInsets.all(24),
                       child: Text(
-                        '아직 등록된 안부가 없습니다.\n오른쪽 아래 [가족 안부 추가]를 눌러 만들거나,\n카톡으로 받은 파일을 [파일 합치기]로 불러오세요.',
+                        '아직 등록된 안부가 없습니다.\n오른쪽 아래 [가족 안부 추가]를 눌러 만들거나,\n카톡으로 받은 파일을 [합치기]로 불러오세요.',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 15, height: 1.6),
                       ),
                     ),
                   )
                 : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 96),
                     itemCount: _cards.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 10),
                     itemBuilder: (context, index) {
@@ -270,116 +354,203 @@ class _ManageModeScreenState extends State<ManageModeScreen> {
                           photos.isNotEmpty ? File(photos.first) : null;
                       final isPlaying = _playingId == card.id;
 
-                      return Card(
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.all(10),
-                          leading: Stack(
-                            children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(12),
-                                child: SizedBox(
-                                  width: 56,
-                                  height: 56,
-                                  child: firstImg != null &&
-                                          firstImg.existsSync()
-                                      ? Image.file(firstImg, fit: BoxFit.cover)
-                                      : Container(
-                                          color: Colors.orange.shade100,
-                                          child:
-                                              const Icon(Icons.person_rounded),
+                      return Opacity(
+                        opacity: card.hidden ? 0.55 : 1.0,
+                        child: Card(
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Column(
+                              children: [
+                                Row(
+                                  children: [
+                                    Stack(
+                                      children: [
+                                        ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          child: SizedBox(
+                                            width: 56,
+                                            height: 56,
+                                            child: firstImg != null &&
+                                                    firstImg.existsSync()
+                                                ? Image.file(
+                                                    firstImg,
+                                                    fit: BoxFit.cover,
+                                                  )
+                                                : Container(
+                                                    color:
+                                                        Colors.orange.shade100,
+                                                    child: const Icon(
+                                                      Icons.person_rounded,
+                                                    ),
+                                                  ),
+                                          ),
                                         ),
-                                ),
-                              ),
-                              if (photos.length > 1)
-                                Positioned(
-                                  right: 2,
-                                  bottom: 2,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 5,
-                                      vertical: 1,
+                                        if (photos.length > 1)
+                                          Positioned(
+                                            right: 2,
+                                            bottom: 2,
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 5,
+                                                vertical: 1,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: Colors.black87,
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                              ),
+                                              child: Text(
+                                                '${photos.length}장',
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
                                     ),
-                                    decoration: BoxDecoration(
-                                      color: Colors.black87,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      '${photos.length}장',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  card.displayLabel,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.bold,
+                                                    fontSize: 15,
+                                                  ),
+                                                ),
+                                              ),
+                                              if (card.hidden) ...[
+                                                const SizedBox(width: 6),
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                    horizontal: 6,
+                                                    vertical: 2,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.grey.shade300,
+                                                    borderRadius:
+                                                        BorderRadius.circular(6),
+                                                  ),
+                                                  child: const Text(
+                                                    '숨김',
+                                                    style: TextStyle(
+                                                      fontSize: 10,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            card.message.isEmpty
+                                                ? '(자막 없음)'
+                                                : card.message,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 13,
+                                              color: Colors.black87,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                  ),
+                                  ],
                                 ),
-                            ],
-                          ),
-                          title: Text(
-                            card.displayLabel,
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          subtitle: Text(
-                            card.message.isEmpty ? '(자막 없음)' : card.message,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                onPressed: () => _togglePreview(card),
-                                icon: Icon(
-                                  isPlaying
-                                      ? Icons.stop_rounded
-                                      : Icons.play_arrow_rounded,
+                                const SizedBox(height: 4),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    IconButton(
+                                      onPressed: () => _togglePreview(card),
+                                      icon: Icon(
+                                        isPlaying
+                                            ? Icons.stop_rounded
+                                            : Icons.play_arrow_rounded,
+                                      ),
+                                      tooltip: '미리 듣기',
+                                    ),
+                                    IconButton(
+                                      onPressed: () async {
+                                        await widget.storage
+                                            .toggleHidden(card.id);
+                                        await _reload();
+                                      },
+                                      icon: Icon(
+                                        card.hidden
+                                            ? Icons.visibility_off_outlined
+                                            : Icons.visibility_outlined,
+                                        size: 20,
+                                      ),
+                                      tooltip:
+                                          card.hidden ? '재생에 표시' : '재생에서 숨기기',
+                                    ),
+                                    IconButton(
+                                      onPressed: () => _openEditor(card),
+                                      icon: const Icon(
+                                        Icons.edit_outlined,
+                                        size: 20,
+                                      ),
+                                      tooltip: '수정',
+                                    ),
+                                    IconButton(
+                                      onPressed: _busy
+                                          ? null
+                                          : () => _shareCards([card]),
+                                      icon: const Icon(
+                                        Icons.share_rounded,
+                                        size: 20,
+                                      ),
+                                      tooltip: '이 안부만 공유',
+                                    ),
+                                    if (index > 0)
+                                      IconButton(
+                                        onPressed: () async {
+                                          await widget.storage
+                                              .moveCard(index, index - 1);
+                                          await _reload();
+                                        },
+                                        icon: const Icon(
+                                          Icons.arrow_upward_rounded,
+                                          size: 20,
+                                        ),
+                                        tooltip: '위로',
+                                      ),
+                                    IconButton(
+                                      onPressed: () => _confirmDelete(card),
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        color: Colors.redAccent,
+                                        size: 20,
+                                      ),
+                                      tooltip: '삭제',
+                                    ),
+                                  ],
                                 ),
-                                tooltip: '미리 듣기',
-                              ),
-                              IconButton(
-                                onPressed: () => _openEditor(card),
-                                icon: const Icon(
-                                  Icons.edit_outlined,
-                                  size: 20,
-                                ),
-                                tooltip: '수정',
-                              ),
-                              IconButton(
-                                onPressed:
-                                    _busy ? null : () => _shareCards([card]),
-                                icon: const Icon(Icons.share_rounded, size: 20),
-                                tooltip: '이 안부만 공유',
-                              ),
-                              if (index > 0)
-                                IconButton(
-                                  onPressed: () async {
-                                    await widget.storage
-                                        .moveCard(index, index - 1);
-                                    await _reload();
-                                  },
-                                  icon: const Icon(
-                                    Icons.arrow_upward_rounded,
-                                    size: 20,
-                                  ),
-                                  tooltip: '위로',
-                                ),
-                              IconButton(
-                                onPressed: () async {
-                                  await widget.storage.deleteCard(card.id);
-                                  await _reload();
-                                },
-                                icon: const Icon(
-                                  Icons.delete_outline_rounded,
-                                  color: Colors.redAccent,
-                                  size: 20,
-                                ),
-                                tooltip: '삭제',
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       );
@@ -565,10 +736,9 @@ class _EditGreetingScreenState extends State<_EditGreetingScreen> {
         savedPaths.add(src);
         continue;
       }
-      final ext = src.contains('.') ? src.split('.').last.toLowerCase() : 'jpg';
-      final dst = '${photoDir.path}/${id}_${ts}_$i.$ext';
-      await File(src).copy(dst);
-      savedPaths.add(dst);
+      final dstBase = '${photoDir.path}/${id}_${ts}_$i';
+      final saved = await widget.storage.saveCompressedPhoto(src, dstBase);
+      savedPaths.add(saved);
     }
 
     final card = GreetingCard(
@@ -579,6 +749,7 @@ class _EditGreetingScreenState extends State<_EditGreetingScreen> {
       imagePath: savedPaths.first,
       imagePaths: savedPaths,
       audioPath: _recordedAudioPath!,
+      hidden: widget.existing?.hidden ?? false,
     );
 
     if (_isEdit) {
@@ -602,7 +773,7 @@ class _EditGreetingScreenState extends State<_EditGreetingScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                '가족 사진 (${_photoPaths.length}장) — 여러 장이면 자동 전환',
+                '가족 사진 (${_photoPaths.length}장) · 자동 용량 최적화',
                 style: const TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w600,
@@ -805,7 +976,9 @@ class _EditGreetingScreenState extends State<_EditGreetingScreen> {
             ),
             onPressed: _saving ? null : _save,
             child: Text(
-              _saving ? '저장 중...' : (_isEdit ? '수정 내용 저장' : '저장하기'),
+              _saving
+                  ? '최적화 저장 중...'
+                  : (_isEdit ? '수정 내용 저장' : '저장하기'),
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
           ),
